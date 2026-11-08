@@ -1,5 +1,6 @@
 import os
 import json
+from datetime import datetime
 
 # ==========================================
 # 1. SETUP LOKASI DATABASE & CLEAR TERMINAL
@@ -26,14 +27,19 @@ def simpan_database(data_nasabah):
     with open(FILE_DATABASE, "w") as file:
         json.dump(data_nasabah, file, indent=4)
 
+
+# ==========================================
+# 2. CLASS OOP NASABAH & BANK (DENGAN RIWAYAT)
+# ==========================================
 class AkunBank:
     """Class dasar untuk merepresentasikan rekening nasabah."""
-    def __init__(self, nama, rekening, password, nominal, tingkat_vip):
+    def __init__(self, nama, rekening, password, nominal, tingkat_vip, riwayat=None):
         self.nama = nama
         self.rekening = rekening
         self.__password = password     # Enkapsulasi PIN
         self.__nominal = nominal       # Enkapsulasi Saldo
         self.tingkat_vip = tingkat_vip
+        self.riwayat = riwayat if riwayat is not None else []
 
     def get_nominal(self, input_pin):
         if input_pin == self.__password:
@@ -47,40 +53,44 @@ class AkunBank:
     def set_nominal(self, nilai_baru):
         self.__nominal = nilai_baru
         
+    def tambah_riwayat(self, jenis, jumlah):
+        """Fungsi pembantu untuk mencatat riwayat + timestamp."""
+        waktu_sekarang = datetime.now()
+        tanggal_hari_ini = waktu_sekarang.strftime("%d-%m-%Y %H:%M:%S")
+        catatan = f"[{tanggal_hari_ini}] {jenis} Rp.{jumlah:,} | Sisa Saldo: Rp.{self.__nominal:,}"
+        self.riwayat.append(catatan)
+        
     def tarik_nominal(self, input_pin, jumlah_tarik):
         if input_pin != self.__password:
             return "Akses Gagal! Password Salah!"
         
-        # Perisai 1: Cek angka positif
         if jumlah_tarik <= 0:
             return "[Peringatan] Nominal penarikan harus lebih besar dari Rp 0!"
         
-        # Perisai 2: Batas Maksimal Transaksi (1.000 Triliun)
         BATAS_MAKSIMAL = 1_000_000_000_000_000
         if jumlah_tarik > BATAS_MAKSIMAL:
             return "[Peringatan] Melebihi batas maksimal penarikan bank (Maks: Rp 1.000 Triliun)!"
         
-        # Perisai 3: Cek kecukupan saldo
         if self.__nominal < jumlah_tarik:
             return "Nominal Uang Tidak Cukup!"
         
         self.__nominal -= jumlah_tarik
+        self.tambah_riwayat("Tarik Tunai", jumlah_tarik) # Catat otomatis ke riwayat
         return f"Berhasil Ditarik Rp.{jumlah_tarik:,}. Nominal Yang Tersisa Rp.{self.__nominal:,}!"
     
     def deposit_nominal(self, input_pin, jumlah_deposit):
         if input_pin != self.__password:
             return "Akses Gagal! Password Salah!"
         
-        # Perisai 1: Cek angka positif
         if jumlah_deposit <= 0:
             return "[Peringatan] Nominal deposit harus lebih besar dari Rp 0!"
         
-        # Perisai 2: Batas Maksimal Transaksi (1.000 Triliun)
         BATAS_MAKSIMAL = 1_000_000_000_000_000
         if jumlah_deposit > BATAS_MAKSIMAL:
             return "[Peringatan] Melebihi batas maksimal deposit bank (Maks: Rp 1.000 Triliun)!"
         
         self.__nominal += jumlah_deposit
+        self.tambah_riwayat("Setor Tunai", jumlah_deposit) # Catat otomatis ke riwayat
         return f"Berhasil Deposit Rp.{jumlah_deposit:,}. Nominal Yang Sekarang Rp.{self.__nominal:,}!"
 
 
@@ -90,11 +100,9 @@ class AkunVip(AkunBank):
         if input_pin != self.get_password():
             return "Akses Gagal! Password Salah!"
         
-        # Perisai 1: Cek angka positif
         if jumlah_deposit <= 0:
             return "[Peringatan] Nominal deposit harus lebih besar dari Rp 0!"
         
-        # Perisai 2: Batas Maksimal Transaksi (1.000 Triliun)
         BATAS_MAKSIMAL = 1_000_000_000_000_000
         if jumlah_deposit > BATAS_MAKSIMAL:
             return "[Peringatan] Melebihi batas maksimal deposit bank (Maks: Rp 1.000 Triliun)!"
@@ -107,6 +115,8 @@ class AkunVip(AkunBank):
         saldo_baru = total_deposit + saldo_saat_ini
         self.set_nominal(saldo_baru)
         
+        self.tambah_riwayat(f"Setor VIP-{self.tingkat_vip} (Bonus Rp.{round(bonus,1):,})", jumlah_deposit)
+        
         return f"Berhasil Deposit Rp.{jumlah_deposit:,}, Serta Bonus Rp.{round(bonus,1):,} Karena Anda VIP-{self.tingkat_vip}.\nTotal Deposit Menjadi Rp.{saldo_baru:,}."
 
 
@@ -115,7 +125,6 @@ class BankSystem:
         self.daftar_nasabah = muat_database()
 
     def tentukan_status_vip(self, deposit_awal):
-        """Menentukan tier VIP otomatis berdasarkan besaran deposit pertama."""
         if deposit_awal < 5000000:
             return "Reguler", 0
         elif 5000000 <= deposit_awal < 10000000:
@@ -126,7 +135,6 @@ class BankSystem:
             return "VIP 3", 3
 
     def buat_akun(self):
-        """Fitur untuk mendaftarkan akun baru dengan validasi ketat."""
         clear_terminal()
         print("=================================")
         print("      MENU PEMBUATAN AKUN        ")
@@ -138,17 +146,10 @@ class BankSystem:
         
         try:
             depo_awal = float(input("Setoran Deposit Pertama : Rp "))
-            if depo_awal <= 0:
-                print("\n[Error] Setoran awal minimal harus di atas Rp 0!")
+            if depo_awal <= 0 or depo_awal > 1_000_000_000_000_000:
+                print("\n[Error] Nominal setoran tidak valid!")
                 input("Tekan Enter untuk kembali...")
                 return
-            
-            # Batasan maksimal setoran awal juga
-            if depo_awal > 1_000_000_000_000_000:
-                print("\n[Error] Setoran awal melewati batas maksimal bank (1.000 Triliun)!")
-                input("Tekan Enter untuk kembali...")
-                return
-                
         except ValueError:
             print("\n[Error] Nominal saldo harus berupa angka!")
             input("Tekan Enter untuk kembali...")
@@ -156,13 +157,19 @@ class BankSystem:
 
         nama_vip, level_vip = self.tentukan_status_vip(depo_awal)
 
+        # Buat catatan riwayat setoran awal pakai timestamp
+        waktu_sekarang = datetime.now()
+        tgl_awal = waktu_sekarang.strftime("%d-%m-%Y %H:%M:%S")
+        riwayat_awal = [f"[{tgl_awal}] Setor Awal Rp.{depo_awal:,} | Sisa Saldo: Rp.{depo_awal:,}"]
+
         akun_baru = {
             "nama": nama,
             "rekening": no_rek,
             "password": password,
             "saldo": depo_awal,
             "vip": nama_vip,
-            "level_vip": level_vip
+            "level_vip": level_vip,
+            "riwayat": riwayat_awal  # Disimpan di dalam data nasabah
         }
 
         self.daftar_nasabah.append(akun_baru)
@@ -174,7 +181,6 @@ class BankSystem:
         input("\nTekan Enter untuk kembali ke menu utama...")
 
     def login_akun(self):
-        """Fitur login untuk mengakses akun berdasarkan nomor rekening & PIN."""
         clear_terminal()
         print("=================================")
         print("          MENU LOGIN AKUN        ")
@@ -190,13 +196,18 @@ class BankSystem:
                 break
 
         if akun_ditemukan:
+            # Mengatasi akun lama yang belum punya key 'riwayat'
+            if "riwayat" not in akun_ditemukan:
+                akun_ditemukan["riwayat"] = []
+
             if akun_ditemukan["level_vip"] > 0:
                 objek_user = AkunVip(
                     akun_ditemukan["nama"],
                     akun_ditemukan["rekening"],
                     akun_ditemukan["password"],
                     akun_ditemukan["saldo"],
-                    akun_ditemukan["level_vip"]
+                    akun_ditemukan["level_vip"],
+                    akun_ditemukan["riwayat"]
                 )
             else:
                 objek_user = AkunBank(
@@ -204,7 +215,8 @@ class BankSystem:
                     akun_ditemukan["rekening"],
                     akun_ditemukan["password"],
                     akun_ditemukan["saldo"],
-                    0
+                    0,
+                    akun_ditemukan["riwayat"]
                 )
 
             self.menu_dalam_akun(objek_user, akun_ditemukan)
@@ -213,15 +225,15 @@ class BankSystem:
             input("Tekan Enter untuk kembali ke menu utama...")
 
     def update_database_objek(self, objek_user):
-        """Sinkronisasi saldo terbaru dari objek OOP kembali ke file JSON."""
+        """Sinkronisasi saldo dan riwayat terbaru ke database JSON."""
         for akun in self.daftar_nasabah:
             if akun["rekening"] == objek_user.rekening:
                 akun["saldo"] = objek_user.get_nominal(objek_user.get_password())
+                akun["riwayat"] = objek_user.riwayat  # Ikut diperbarui
                 break
         simpan_database(self.daftar_nasabah)
 
     def menu_dalam_akun(self, objek_user, data_mentah):
-        """Sub-menu transaksi setelah user berhasil login menggunakan OOP."""
         while True:
             clear_terminal()
             saldo_terkini = objek_user.get_nominal(objek_user.get_password())
@@ -236,9 +248,10 @@ class BankSystem:
             print("1. Cek Informasi Akun")
             print("2. Setor Tunai (Deposit)")
             print("3. Tarik Tunai")
-            print("4. Logout / Kembali ke Menu Utama")
+            print("4. Riwayat Transaksi")
+            print("5. Logout / Kembali ke Menu Utama")
 
-            pilihan = input("\nPilih menu (1-4): ")
+            pilihan = input("\nPilih menu (1-5): ") # Diubah jadi 1-5
 
             if pilihan == "1":
                 print(f"\nNama Pemilik : {objek_user.nama}")
@@ -280,8 +293,21 @@ class BankSystem:
                 print(f"\n{pesan}")
                 self.update_database_objek(objek_user)
                 input("\nTekan Enter untuk kembali...")
-                
+            
             elif pilihan == "4":
+                clear_terminal()
+                print("=================================")
+                print(f"{"DAFTAR RIWAYAT":^33}")
+                print("=================================")
+                if not objek_user.riwayat:
+                    print("Belum Ada Riwayat Sama Sekali!")
+                else:
+                    for i, catat in enumerate(objek_user.riwayat, 1):
+                        print(f"{i}. {catat}")
+                print("---------------------------------")
+                input("\nTekan Enter untuk kembali...")
+
+            elif pilihan == "5":
                 print("\nBerhasil Logout dari akun.")
                 input("Tekan Enter untuk kembali ke menu utama...")
                 break
