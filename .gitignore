@@ -40,3 +40,5 @@ Thumbs.db
 # Data runtime / hasil testing lokal
 database_bank_nasabah.json
 Lanjutan/database_bank_nasabah.json
+Lanjutan/database_bank_nasabah.db
+Lanjutan/database_bank_nasabah_hash.db

@@ -7,7 +7,7 @@ document.getElementById("baseUrl").value =
 
 let sesiAkun = {
   rekening: "",
-  pin: "",
+  password: "",
   nama: "",
   vip: "Reguler",
   saldo: 0
@@ -45,6 +45,14 @@ async function apiCall(path, payload) {
   return data;
 }
 
+function getPinTransaksi() {
+  const pin = document.getElementById("pinTransaksi").value.trim();
+  if (!/^\d{6}$/.test(pin)) {
+    throw new Error("Masukkan PIN transaksi 6 digit angka terlebih dahulu.");
+  }
+  return pin;
+}
+
 function bukaView(namaView) {
   const views = {
     menuAwal: "viewMenuAwal",
@@ -74,26 +82,26 @@ function renderProfilDashboard() {
 async function submitBuatAkun() {
   try {
     const nama = document.getElementById("regNama").value.trim();
-    const rekening = document.getElementById("regRek").value.trim();
-    const password = document.getElementById("regPin").value;
+    const password = document.getElementById("reg-password").value;
+    const pin = document.getElementById("reg-pin").value.trim();
     const setoran_awal = Number(document.getElementById("regSetoran").value);
 
     const data = await apiCall("/akun", {
       nama,
-      rekening,
       password,
+      pin,
       setoran_awal
     });
 
     document.getElementById("regNama").value = "";
-    document.getElementById("regRek").value = "";
-    document.getElementById("regPin").value = "";
+    document.getElementById("reg-password").value = "";
+    document.getElementById("reg-pin").value = "";
     document.getElementById("regSetoran").value = "";
 
     tampilStatus(
       `${data.pesan} | Rekening: ${data.rekening} | Tier: ${data.vip} | Saldo: ${formatRp(data.saldo)}`
     );
-    document.getElementById("loginRek").value = rekening;
+    document.getElementById("loginRek").value = data.rekening;
     bukaView("login");
   } catch (err) {
     tampilStatus("Gagal membuat akun: " + err.message, true);
@@ -103,31 +111,35 @@ async function submitBuatAkun() {
 async function submitLogin() {
   try {
     const rekening = document.getElementById("loginRek").value.trim();
-    const pin = document.getElementById("loginPin").value;
+    const password = document.getElementById("loginPassword").value;
 
-    const info = await apiCall(`/akun/${encodeURIComponent(rekening)}/info`, { pin });
+    const loginRes = await apiCall("/login", { rekening, password });
 
     sesiAkun = {
-      rekening: info.rekening,
-      pin,
-      nama: info.nama,
-      vip: info.vip,
-      saldo: info.saldo
+      rekening: loginRes.rekening,
+      password,
+      nama: loginRes.nama,
+      vip: loginRes.vip,
+      saldo: Number(loginRes.saldo ?? 0)
     };
 
-    document.getElementById("loginPin").value = "";
+    document.getElementById("loginPassword").value = "";
+    document.getElementById("pinTransaksi").value = "";
     renderProfilDashboard();
     pilihFitur("deposit");
     bukaView("dashboard");
-    tampilStatus(`Berhasil login sebagai ${sesiAkun.nama} (${sesiAkun.vip}).`);
+    tampilStatus(
+      `Berhasil login sebagai ${sesiAkun.nama} (${sesiAkun.vip}).`
+    );
   } catch (err) {
     tampilStatus("Gagal login: " + err.message, true);
   }
 }
 
 function logout() {
-  sesiAkun = { rekening: "", pin: "", nama: "", vip: "Reguler", saldo: 0 };
-  document.getElementById("loginPin").value = "";
+  sesiAkun = { rekening: "", password: "", nama: "", vip: "Reguler", saldo: 0 };
+  document.getElementById("loginPassword").value = "";
+  document.getElementById("pinTransaksi").value = "";
   bukaView("menuAwal");
   tampilStatus("Anda telah log out dari dashboard.");
 }
@@ -139,18 +151,19 @@ function pilihFitur(fitur) {
     document.getElementById(`tab-${item}`).classList.toggle("active", item === fitur);
   });
 
-  if (fitur === "info") {
+  if (fitur === "info" && /^\d{6}$/.test(document.getElementById("pinTransaksi").value.trim())) {
     refreshInfoAkun(false);
-  } else if (fitur === "riwayat") {
+  } else if (fitur === "riwayat" && /^\d{6}$/.test(document.getElementById("pinTransaksi").value.trim())) {
     muatRiwayat();
   }
 }
 
 async function refreshInfoAkun(tampilkanNotif = false) {
   try {
+    const pin = getPinTransaksi();
     const info = await apiCall(
       `/akun/${encodeURIComponent(sesiAkun.rekening)}/info`,
-      { pin: sesiAkun.pin }
+      { pin }
     );
     sesiAkun.nama = info.nama;
     sesiAkun.vip = info.vip;
@@ -166,10 +179,11 @@ async function refreshInfoAkun(tampilkanNotif = false) {
 
 async function jalankanDeposit() {
   try {
+    const pin = getPinTransaksi();
     const jumlah = Number(document.getElementById("nominalDeposit").value);
     const data = await apiCall(
       `/akun/${encodeURIComponent(sesiAkun.rekening)}/deposit`,
-      { pin: sesiAkun.pin, jumlah }
+      { pin, jumlah }
     );
     sesiAkun.saldo = data.saldo;
     renderProfilDashboard();
@@ -182,10 +196,11 @@ async function jalankanDeposit() {
 
 async function jalankanTarik() {
   try {
+    const pin = getPinTransaksi();
     const jumlah = Number(document.getElementById("nominalTarik").value);
     const data = await apiCall(
       `/akun/${encodeURIComponent(sesiAkun.rekening)}/tarik`,
-      { pin: sesiAkun.pin, jumlah }
+      { pin, jumlah }
     );
     sesiAkun.saldo = data.saldo;
     renderProfilDashboard();
@@ -198,12 +213,13 @@ async function jalankanTarik() {
 
 async function jalankanTransfer() {
   try {
+    const pin = getPinTransaksi();
     const rekening_tujuan = document.getElementById("trfTujuan").value.trim();
     const jumlah = Number(document.getElementById("nominalTransfer").value);
     const data = await apiCall("/transfer", {
       rekening_asal: sesiAkun.rekening,
       rekening_tujuan,
-      pin: sesiAkun.pin,
+      pin,
       jumlah
     });
     sesiAkun.saldo = data.saldo_asal;
@@ -298,9 +314,10 @@ function renderRiwayatItem(catatan) {
 
 async function muatRiwayat() {
   try {
+    const pin = getPinTransaksi();
     const data = await apiCall(
       `/akun/${encodeURIComponent(sesiAkun.rekening)}/riwayat`,
-      { pin: sesiAkun.pin }
+      { pin }
     );
     const ul = document.getElementById("listRiwayat");
     const items = data.riwayat || [];

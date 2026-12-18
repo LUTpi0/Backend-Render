@@ -30,7 +30,7 @@
         <div class="choice-card">
           <div>
             <h3>Buat Akun</h3>
-            <p>Daftarkan nasabah baru, atur nomor rekening &amp; PIN, lalu tentukan setoran awal untuk status Reguler atau VIP.</p>
+            <p>Daftarkan nasabah baru, atur password &amp; PIN 6 digit, lalu tentukan setoran awal untuk status Reguler atau VIP.</p>
           </div>
           <button onclick="bukaView('buatAkun')">Ke Menu Buat Akun</button>
         </div>
@@ -38,7 +38,7 @@
         <div class="choice-card">
           <div>
             <h3>Login Akun</h3>
-            <p>Masuk ke dashboard rekening menggunakan nomor rekening dan PIN untuk cek saldo, transaksi, dan riwayat.</p>
+            <p>Masuk ke dashboard rekening menggunakan nomor rekening dan password, lalu gunakan PIN saat transaksi.</p>
           </div>
           <button onclick="bukaView('login')">Ke Menu Login Akun</button>
         </div>
@@ -57,12 +57,12 @@
         <input id="regNama" type="text" placeholder="Contoh: Andi Pratama" />
       </div>
       <div class="field">
-        <label for="regRek">Nomor Rekening</label>
-        <input id="regRek" type="text" placeholder="Contoh: 1001" />
+        <label for="reg-password">Password (8–20 karakter)</label>
+        <input id="reg-password" type="password" minlength="8" maxlength="20" placeholder="Buat password akun" />
       </div>
       <div class="field">
-        <label for="regPin">PIN / Password</label>
-        <input id="regPin" type="password" placeholder="Buat PIN rahasia" />
+        <label for="reg-pin">PIN Transaksi (6 digit angka)</label>
+        <input id="reg-pin" type="password" inputmode="numeric" pattern="\d{6}" maxlength="6" placeholder="Contoh: 123456" />
       </div>
       <div class="field">
         <label for="regSetoran">Setoran Awal (Rp)</label>
@@ -87,8 +87,8 @@
         <input id="loginRek" type="text" placeholder="Masukkan nomor rekening" />
       </div>
       <div class="field">
-        <label for="loginPin">PIN / Password</label>
-        <input id="loginPin" type="password" placeholder="Masukkan PIN" />
+        <label for="loginPassword">Password</label>
+        <input id="loginPassword" type="password" placeholder="Masukkan password akun" />
       </div>
 
       <div class="btn-row">
@@ -114,6 +114,18 @@
       <div class="panel-header sub-header">
         <h2>Pilih Menu Transaksi &amp; Info</h2>
         <button class="danger" onclick="logout()">Log Out</button>
+      </div>
+
+      <div class="field">
+        <label for="pinTransaksi">PIN Transaksi (6 digit angka)</label>
+        <input
+          id="pinTransaksi"
+          type="password"
+          inputmode="numeric"
+          pattern="\d{6}"
+          maxlength="6"
+          placeholder="Masukkan PIN untuk deposit, tarik, transfer, info & riwayat"
+        />
       </div>
 
       <div class="fitur-nav">
@@ -149,7 +161,7 @@
         <h3>Transfer Antar Rekening</h3>
         <div class="field">
           <label for="trfTujuan">Nomor Rekening Tujuan</label>
-          <input id="trfTujuan" type="text" placeholder="Contoh: 1002" />
+          <input id="trfTujuan" type="text" placeholder="Contoh: 123456789012" />
         </div>
         <div class="field">
           <label for="nominalTransfer">Nominal Transfer (Rp)</label>
@@ -161,7 +173,7 @@
       <!-- Sub-menu Cek Info -->
       <div id="fitur-info" class="sub-menu hidden">
         <h3>Informasi Lengkap Akun</h3>
-        <div id="isiInfoLengkap" class="info-detail">Klik tombol di bawah untuk menyegarkan data akun.</div>
+        <div id="isiInfoLengkap" class="info-detail">Masukkan PIN lalu klik tombol di bawah untuk memuat data akun.</div>
         <div class="btn-row">
           <button onclick="refreshInfoAkun(true)">Segarkan Info</button>
         </div>
@@ -171,7 +183,7 @@
       <div id="fitur-riwayat" class="sub-menu hidden">
         <h3>Riwayat Transaksi</h3>
         <ul id="listRiwayat" class="riwayat-list">
-          <li class="riwayat-item">Memuat riwayat...</li>
+          <li class="riwayat-item">Masukkan PIN lalu buka tab Riwayat untuk memuat data.</li>
         </ul>
       </div>
     </section>
