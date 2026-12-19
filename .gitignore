@@ -1,44 +1,31 @@
-# Byte-compiled / optimized / DLL files
+# Cache & environment Python
 __pycache__/
 *.py[cod]
 *$py.class
-
-# C extensions
-*.so
-
-# Distribution / packaging
-build/
-develop-eggs/
-dist/
-downloads/
-eggs/
-.eggs/
-lib/
-lib64/
-parts/
-sdist/
-var/
-wheels/
 *.egg-info/
-.installed.cfg
-*.egg
-
-# Virtual environments & environment variables
-.env
-.env.*
+.venv/
 venv/
 env/
-ENV/
-.venv/
 
-# Editors / OS junk
+# File database lokal & data lama
+*.db
+*.sqlite
+*.sqlite3
+database_bank_nasabah.json
+migrasi_json_ke_sqlite.py
+migrasi_SQLite3_ke_PostgreSQL.py
+
+# Skrip / file versi lama (opsional, jika repo ini khusus untuk backend Render)
+api_bank.py
+client_bank.py
+index.html
+app.js
+style.css
+
+# Environment & editor
+.env
+.env.*
 .vscode/
 .idea/
 .DS_Store
 Thumbs.db
-
-# Data runtime / hasil testing lokal
-database_bank_nasabah.json
-Lanjutan/database_bank_nasabah.json
-Lanjutan/database_bank_nasabah.db
-Lanjutan/database_bank_nasabah_hash.db
