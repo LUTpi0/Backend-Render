@@ -61,6 +61,7 @@ function bukaView(namaView) {
     menuAwal: "viewMenuAwal",
     buatAkun: "viewBuatAkun",
     login: "viewLogin",
+    resetKode: "viewResetKode",
     dashboard: "viewDashboard"
   };
   Object.values(views).forEach((id) => {
@@ -88,22 +89,21 @@ async function submitBuatAkun() {
     const password = document.getElementById("reg-password").value;
     const pin = document.getElementById("reg-pin").value.trim();
     const setoran_awal = Number(document.getElementById("regSetoran").value);
+    const kode_rahasia = document.getElementById("regKodeRahasia").value.trim();
 
     const data = await apiCall("/akun", {
       nama,
       password,
       pin,
+      kode_rahasia,
       setoran_awal
     });
-
-    document.getElementById("regNama").value = "";
-    document.getElementById("reg-password").value = "";
-    document.getElementById("reg-pin").value = "";
-    document.getElementById("regSetoran").value = "";
-
+    document.getElementById("regKodeRahasia").value = "";
+    const infoKeamanan = data.peringatan_keamanan ? ` | ${data.peringatan_keamanan}` : "";
     tampilStatus(
-      `${data.pesan} | Rekening: ${data.rekening} | Tier: ${data.vip} | Saldo: ${formatRp(data.saldo)}`
+      `${data.pesan} | Rekening: ${data.rekening} | Tier: ${data.vip} | Saldo: ${formatRp(data.saldo)}${infoKeamanan}`
     );
+
     document.getElementById("loginRek").value = data.rekening;
     bukaView("login");
   } catch (err) {
@@ -335,5 +335,30 @@ async function muatRiwayat() {
       .join("");
   } catch (err) {
     tampilStatus("Gagal memuat riwayat: " + err.message, true);
+  }
+}
+
+async function submitResetKode() {
+  try {
+    const rekening = document.getElementById("resetRek").value.trim();
+    const kode_rahasia = document.getElementById("resetKodeRahasia").value.trim();
+    const password_baru = document.getElementById("resetPasswordBaru").value;
+    const pin_baru = document.getElementById("resetPinBaru").value.trim();
+
+    const data = await apiCall("/auth/reset-kode", {
+      rekening,
+      kode_rahasia,
+      password_baru,
+      pin_baru
+    });
+
+    document.getElementById("resetKodeRahasia").value = "";
+    document.getElementById("resetPasswordBaru").value = "";
+    document.getElementById("resetPinBaru").value = "";
+    document.getElementById("loginRek").value = rekening;
+    bukaView("login");
+    tampilStatus(data.pesan || "Password dan PIN berhasil diperbarui.");
+  } catch (err) {
+    tampilStatus("Gagal reset akses: " + err.message, true);
   }
 }

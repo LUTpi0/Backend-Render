@@ -65,6 +65,10 @@
         <input id="reg-pin" type="password" inputmode="numeric" pattern="\d{6}" maxlength="6" placeholder="Contoh: 123456" />
       </div>
       <div class="field">
+        <label for="regKodeRahasia">Kode Rahasia Pemulihan (1 kata/kode tanpa spasi)</label>
+        <input id="regKodeRahasia" type="text" placeholder="Contoh: kucing123" />
+      </div>
+      <div class="field">
         <label for="regSetoran">Setoran Awal (Rp)</label>
         <input id="regSetoran" type="number" min="1" placeholder="Contoh: 6000000" />
       </div>
@@ -95,8 +99,36 @@
         <button onclick="submitLogin()">Masuk ke Dashboard</button>
         <button class="secondary" onclick="bukaView('buatAkun')">Buat Akun Baru</button>
       </div>
+      <button class="secondary" onclick="bukaView('resetKode')">Lupa Password / PIN? Reset dengan Kode Rahasia</button>
     </section>
 
+    <!-- Section baru #viewResetKode -->
+    <section id="viewResetKode" class="panel hidden">
+      <div class="panel-header">
+        <h2>Reset Password &amp; PIN</h2>
+        <button class="secondary" onclick="bukaView('login')">Kembali ke Login</button>
+      </div>
+      <div class="field">
+        <label for="resetRek">Nomor Rekening</label>
+        <input id="resetRek" type="text" placeholder="Masukkan nomor rekening" />
+      </div>
+      <div class="field">
+        <label for="resetKodeRahasia">Kode Rahasia Pemulihan</label>
+        <input id="resetKodeRahasia" type="text" placeholder="Masukkan kode rahasia" />
+      </div>
+      <div class="field">
+        <label for="resetPasswordBaru">Password Baru (8–20 karakter)</label>
+        <input id="resetPasswordBaru" type="password" minlength="8" maxlength="20" placeholder="Password baru" />
+      </div>
+      <div class="field">
+        <label for="resetPinBaru">PIN Baru (6 digit angka)</label>
+        <input id="resetPinBaru" type="password" inputmode="numeric" pattern="\d{6}" maxlength="6" placeholder="Contoh: 654321" />
+      </div>
+      <div class="btn-row">
+        <button onclick="submitResetKode()">Reset Password &amp; PIN</button>
+      </div>
+    </section>
+    
     <!-- 4. DASHBOARD SETELAH LOGIN -->
     <section id="viewDashboard" class="panel hidden">
       <div class="profil-card">

@@ -58,6 +58,16 @@ def cek_rahasia(teks_polos: str, hash_tersimpan: str) -> bool:
   except ValueError:
     return False
 
+def normalisasi_kode_rahasia(kode: str) -> str:
+  bersih = (kode or "").strip().lower()
+  if not bersih or any(ch.isspace() for ch in bersih):
+    raise HTTPException(
+        status_code=400,
+        detail=(
+            "Kode rahasia harus 1 kata, angka, atau kode singkat tanpa spasi."
+        ),
+    )
+  return bersih
 
 def get_koneksi() -> psycopg.Connection:
   return psycopg.connect(
@@ -80,7 +90,8 @@ def init_db() -> None:
               saldo DOUBLE PRECISION NOT NULL,
               vip TEXT NOT NULL,
               level_vip INTEGER NOT NULL DEFAULT 0,
-              pin TEXT NOT NULL
+              pin TEXT NOT NULL,
+              recovery_code_hash TEXT
           )
           """)
       cur.execute("""
@@ -137,6 +148,7 @@ class AkunBank:
       nominal: float,
       tingkat_vip: int = 0,
       riwayat: list[str] | None = None,
+      recovery_code_hash: str | None = None,
   ):
     self.nama = nama
     self.rekening = rekening
@@ -146,7 +158,14 @@ class AkunBank:
     self.tingkat_vip = int(tingkat_vip)
     self.riwayat = list(riwayat) if riwayat is not None else []
     self._riwayat_baru: list[str] = []
+    self.__recovery_code_hash = recovery_code_hash
 
+
+  def verifikasi_kode_rahasia(self, input_kode: str) -> bool:
+    if not self.__recovery_code_hash:
+      return False
+    kode_bersih = normalisasi_kode_rahasia(input_kode)
+    return cek_rahasia(kode_bersih, self.__recovery_code_hash)
   def verifikasi_pin(self, input_pin: str) -> bool:
     return cek_rahasia(input_pin, self.__pin)
 
@@ -267,7 +286,7 @@ def ambil_akun_objek(
   with conn.cursor() as cur:
     cur.execute(
         """
-        SELECT id, rekening, nama, password, pin, saldo, vip, level_vip
+        SELECT id, rekening, nama, password, pin, saldo, vip, level_vip, recovery_code_hash
         FROM nasabah
         WHERE rekening = %s
         """,
@@ -296,6 +315,7 @@ def ambil_akun_objek(
         nominal=row["saldo"],
         tingkat_vip=level_vip,
         riwayat=riwayat,
+        recovery_code_hash=row.get("recovery_code_hash"),
     )
   else:
     obj = AkunBank(
@@ -306,6 +326,7 @@ def ambil_akun_objek(
         nominal=row["saldo"],
         tingkat_vip=0,
         riwayat=riwayat,
+        recovery_code_hash=row.get("recovery_code_hash"),
     )
   return int(row["id"]), str(row["vip"]), obj
 
@@ -334,7 +355,15 @@ class BuatAkunRequest(BaseModel):
   nama: str
   pin: str
   password: str
+  kode_rahasia: str
   setoran_awal: float
+
+
+class ResetAksesRequest(BaseModel):
+  rekening: str
+  kode_rahasia: str
+  password_baru: str
+  pin_baru: str
 
 
 class LoginRequest(BaseModel):
@@ -401,16 +430,18 @@ def buat_akun(req: BuatAkunRequest):
       f" Rp.{req.setoran_awal:,}"
   )
 
+  kode_bersih = normalisasi_kode_rahasia(req.kode_rahasia)
   password_hash = hash_rahasia(req.password)
   pin_hash = hash_rahasia(req.pin)
+  recovery_code_hash = hash_rahasia(kode_bersih)
 
   with get_koneksi() as conn:
     with conn.cursor() as cur:
       rekening_baru = _generate_rekening_12_digit(conn)
       cur.execute(
           """
-          INSERT INTO nasabah (rekening, nama, password, pin, saldo, vip, level_vip)
-          VALUES (%s, %s, %s, %s, %s, %s, %s)
+          INSERT INTO nasabah (rekening, nama, password, pin, saldo, vip, level_vip, recovery_code_hash)
+          VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
           RETURNING id
           """,
           (
@@ -421,6 +452,7 @@ def buat_akun(req: BuatAkunRequest):
               float(req.setoran_awal),
               nama_vip,
               level_vip,
+              recovery_code_hash,
           ),
       )
       inserted_row = cur.fetchone()
@@ -438,6 +470,10 @@ def buat_akun(req: BuatAkunRequest):
       "rekening": rekening_baru,
       "vip": nama_vip,
       "saldo": float(req.setoran_awal),
+      "peringatan_keamanan": (
+          "Simpan kode rahasia Anda secara pribadi, jangan bagikan ke siapa pun,"
+          " dan jangan samakan dengan password atau PIN."
+      ),
   }
 
 
@@ -562,4 +598,40 @@ def riwayat_akun(rekening: str, req: PinRequest):
   return {
       "rekening": obj.rekening,
       "riwayat": obj.riwayat,
+  }
+  
+@app.post("/auth/reset-kode")
+def reset_akses_dengan_kode(req: ResetAksesRequest):
+  if not (8 <= len(req.password_baru) <= 20):
+    raise HTTPException(
+        status_code=400, detail="Password baru harus 8–20 karakter"
+    )
+  if not (len(req.pin_baru) == 6 and req.pin_baru.isdigit()):
+    raise HTTPException(
+        status_code=400, detail="PIN baru harus tepat 6 digit angka"
+    )
+
+  with get_koneksi() as conn:
+    nasabah_id, _, obj = ambil_akun_objek(conn, req.rekening.strip())
+    if not obj.verifikasi_kode_rahasia(req.kode_rahasia):
+      raise HTTPException(
+          status_code=401, detail="Rekening atau kode rahasia tidak cocok"
+      )
+
+    password_baru_hash = hash_rahasia(req.password_baru)
+    pin_baru_hash = hash_rahasia(req.pin_baru)
+
+    with conn.cursor() as cur:
+      cur.execute(
+          """
+          UPDATE nasabah
+          SET password = %s, pin = %s
+          WHERE id = %s
+          """,
+          (password_baru_hash, pin_baru_hash, nasabah_id),
+      )
+    conn.commit()
+
+  return {
+      "pesan": "Password dan PIN berhasil diperbarui. Jaga kerahasiaan kode pemulihan Anda."
   }
