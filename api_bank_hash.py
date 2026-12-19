@@ -1,0 +1,565 @@
+from datetime import datetime
+import os
+import random
+import bcrypt
+from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from typing import Any
+import psycopg
+from psycopg.rows import dict_row
+from pydantic import BaseModel
+
+FOLDER_UTAMA = os.path.dirname(os.path.abspath(__file__))
+FILE_WEB = os.path.join(FOLDER_UTAMA, "index.html")
+BATAS_MAKSIMAL = 1_000_000_000_000_000
+
+
+def get_database_url() -> str:
+  url = os.getenv("DATABASE_URL", "").strip()
+  if not url:
+    raise RuntimeError(
+        "Environment variable DATABASE_URL belum diatur. Isi dengan connection"
+        " string PostgreSQL dari Neon."
+    )
+  if url.startswith("postgres://"):
+    url = "postgresql://" + url[len("postgres://") :]
+  return url
+
+
+app = FastAPI(title="Bank OOP REST API", version="3.0.0-postgres")
+
+# Ganti "*" dengan domain Cloudflare Pages kamu saat sudah live jika ingin lebih ketat
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+if os.path.isdir(FOLDER_UTAMA):
+  app.mount("/static", StaticFiles(directory=FOLDER_UTAMA), name="static")
+
+
+def hash_rahasia(teks_polos: str) -> str:
+  return bcrypt.hashpw(teks_polos.encode("utf-8"), bcrypt.gensalt()).decode(
+      "utf-8"
+  )
+
+
+def cek_rahasia(teks_polos: str, hash_tersimpan: str) -> bool:
+  if not hash_tersimpan:
+    return False
+  try:
+    return bcrypt.checkpw(
+        teks_polos.encode("utf-8"), hash_tersimpan.encode("utf-8")
+    )
+  except ValueError:
+    return False
+
+
+def get_koneksi() -> psycopg.Connection:
+  return psycopg.connect(
+      get_database_url(),
+      row_factory=dict_row,  # type: ignore[arg-type]
+  )
+
+
+def init_db() -> None:
+  if not os.getenv("DATABASE_URL"):
+    return
+  with get_koneksi() as conn:
+    with conn.cursor() as cur:
+      cur.execute("""
+          CREATE TABLE IF NOT EXISTS nasabah (
+              id SERIAL PRIMARY KEY,
+              rekening TEXT UNIQUE NOT NULL,
+              nama TEXT NOT NULL,
+              password TEXT NOT NULL,
+              saldo DOUBLE PRECISION NOT NULL,
+              vip TEXT NOT NULL,
+              level_vip INTEGER NOT NULL DEFAULT 0,
+              pin TEXT NOT NULL
+          )
+          """)
+      cur.execute("""
+          CREATE TABLE IF NOT EXISTS riwayat_transaksi (
+              id SERIAL PRIMARY KEY,
+              nasabah_id INTEGER NOT NULL REFERENCES nasabah(id) ON DELETE CASCADE,
+              catatan TEXT NOT NULL
+          )
+          """)
+    conn.commit()
+
+
+def _generate_rekening_12_digit(conn: psycopg.Connection) -> str:
+  with conn.cursor() as cur:
+    while True:
+      awal = str(random.randint(1, 9))
+      sisa = "".join(str(random.randint(0, 9)) for _ in range(11))
+      rekening = awal + sisa
+
+      cur.execute(
+          "SELECT 1 FROM nasabah WHERE rekening = %s",
+          (rekening,),
+      )
+      if cur.fetchone() is None:
+        return rekening
+
+
+@app.on_event("startup")
+def on_startup():
+  init_db()
+
+
+def tentukan_status_vip(deposit_awal: float) -> tuple[str, int]:
+  if deposit_awal < 5_000_000:
+    return "Reguler", 0
+  elif deposit_awal < 10_000_000:
+    return "VIP 1", 1
+  elif deposit_awal < 15_000_000:
+    return "VIP 2", 2
+  return "VIP 3", 3
+
+
+# ==========================================
+# 2. CLASS OOP NASABAH (AKUNBANK & AKUNVIP)
+# ==========================================
+class AkunBank:
+
+  def __init__(
+      self,
+      nama: str,
+      rekening: str,
+      password: str,
+      pin: str,
+      nominal: float,
+      tingkat_vip: int = 0,
+      riwayat: list[str] | None = None,
+  ):
+    self.nama = nama
+    self.rekening = rekening
+    self.__password = password
+    self.__pin = pin
+    self.__nominal = float(nominal)
+    self.tingkat_vip = int(tingkat_vip)
+    self.riwayat = list(riwayat) if riwayat is not None else []
+    self._riwayat_baru: list[str] = []
+
+  def verifikasi_pin(self, input_pin: str) -> bool:
+    return cek_rahasia(input_pin, self.__pin)
+
+  def verifikasi_password(self, input_password: str) -> bool:
+    return cek_rahasia(input_password, self.__password)
+
+  def get_nominal(self, input_pin: str) -> float:
+    if not self.verifikasi_pin(input_pin):
+      raise PermissionError("Akses Gagal! Pin Salah!")
+    return self.__nominal
+
+  def set_nominal(self, nilai_baru: float) -> None:
+    self.__nominal = float(nilai_baru)
+
+  def get_saldo_internal(self) -> float:
+    return self.__nominal
+
+  def tambah_riwayat(self, jenis: str, jumlah: float) -> None:
+    tanggal_hari_ini = datetime.now().strftime("%d-%m-%Y %H:%M:%S")
+    catatan = (
+        f"[{tanggal_hari_ini}] {jenis} Rp.{jumlah:,} | Sisa Saldo:"
+        f" Rp.{self.__nominal:,}"
+    )
+    self.riwayat.append(catatan)
+    self._riwayat_baru.append(catatan)
+
+  def _validasi_nominal(self, jumlah: float, label: str) -> None:
+    if jumlah <= 0:
+      raise ValueError(f"[Peringatan] Nominal {label} Harus Lebih Besar Dari Rp 0!")
+    if jumlah > BATAS_MAKSIMAL:
+      raise ValueError(
+          f"[Peringatan] Melebihi Batas Maksimal {label} Bank (Maks: Rp 1.000"
+          " Triliun)!"
+      )
+
+  def tarik_nominal(self, input_pin: str, jumlah_tarik: float) -> str:
+    if not self.verifikasi_pin(input_pin):
+      raise PermissionError("Akses Gagal! Pin Salah!")
+    self._validasi_nominal(jumlah_tarik, "Penarikan")
+    if self.__nominal < jumlah_tarik:
+      raise ValueError("Nominal Uang Tidak Cukup!")
+
+    self.__nominal -= jumlah_tarik
+    self.tambah_riwayat("Tarik Tunai", jumlah_tarik)
+    return (
+        f"Berhasil Ditarik Rp.{jumlah_tarik:,}. Nominal Yang Tersisa"
+        f" Rp.{self.__nominal:,}!"
+    )
+
+  def deposit_nominal(self, input_pin: str, jumlah_deposit: float) -> str:
+    if not self.verifikasi_pin(input_pin):
+      raise PermissionError("Akses Gagal! Pin Salah!")
+    self._validasi_nominal(jumlah_deposit, "Deposit")
+
+    self.__nominal += jumlah_deposit
+    self.tambah_riwayat("Setor Tunai", jumlah_deposit)
+    return (
+        f"Berhasil Deposit Rp.{jumlah_deposit:,}. Nominal Yang Sekarang"
+        f" Rp.{self.__nominal:,}!"
+    )
+
+  def transfer_nominal(
+      self, input_pin: str, jumlah: float, rekening_tujuan: "AkunBank"
+  ) -> str:
+    if not self.verifikasi_pin(input_pin):
+      raise PermissionError("Akses Gagal! Pin Salah!")
+    self._validasi_nominal(jumlah, "Transfer")
+    if self.__nominal < jumlah:
+      raise ValueError("Saldo Tidak Cukup Untuk Melakukan Transfer!")
+    if self.rekening == rekening_tujuan.rekening:
+      raise ValueError("[Peringatan] Tidak Dapat Mentransfer Ke Rekening Sendiri!")
+
+    self.__nominal -= jumlah
+    rekening_tujuan.__nominal += jumlah
+
+    self.tambah_riwayat(
+        f"Transfer Keluar Ke Rekening ({rekening_tujuan.rekening})", jumlah
+    )
+    rekening_tujuan.tambah_riwayat(
+        f"Transfer Masuk Dari Rekening ({self.rekening})", jumlah
+    )
+    return (
+        f"Berhasil Transfer Rp.{jumlah:,} Ke Rekening"
+        f" {rekening_tujuan.rekening}. Nominal Yang Sekarang"
+        f" Rp.{self.__nominal:,}!"
+    )
+
+
+class AkunVip(AkunBank):
+
+  def vip_deposit(self, input_pin: str, jumlah_deposit: float) -> str:
+    if not self.verifikasi_pin(input_pin):
+      raise PermissionError("Akses Gagal! Pin Salah!")
+    self._validasi_nominal(jumlah_deposit, "Deposit")
+
+    persen_cashback = 0.05 * self.tingkat_vip
+    bonus = jumlah_deposit * persen_cashback
+    total_deposit = jumlah_deposit + bonus
+
+    saldo_saat_ini = self.get_nominal(input_pin)
+    saldo_baru = saldo_saat_ini + total_deposit
+    self.set_nominal(saldo_baru)
+
+    self.tambah_riwayat(
+        f"Setor VIP-{self.tingkat_vip} (Bonus Rp.{round(bonus, 1):,})",
+        jumlah_deposit,
+    )
+    return (
+        f"Berhasil Deposit Rp.{jumlah_deposit:,}, Serta Bonus"
+        f" Rp.{round(bonus, 1):,} Karena Anda VIP-{self.tingkat_vip}. Total"
+        f" Saldo Menjadi Rp.{saldo_baru:,}."
+    )
+
+
+def ambil_akun_objek(
+    conn: psycopg.Connection, rekening: str
+) -> tuple[int, str, AkunBank]:
+  with conn.cursor() as cur:
+    cur.execute(
+        """
+        SELECT id, rekening, nama, password, pin, saldo, vip, level_vip
+        FROM nasabah
+        WHERE rekening = %s
+        """,
+        (rekening,),
+    )
+    raw_row = cur.fetchone()
+    if raw_row is None:
+      raise HTTPException(
+          status_code=404, detail=f"Rekening '{rekening}' tidak ditemukan"
+      )
+    row: dict[str, Any] = dict(raw_row)  # type: ignore[arg-type]
+
+    cur.execute(
+        "SELECT catatan FROM riwayat_transaksi WHERE nasabah_id = %s ORDER BY id ASC",
+        (row["id"],),
+    )
+    riwayat = [dict(r)["catatan"] for r in cur.fetchall()]  # type: ignore[arg-type]
+
+  level_vip = int(row["level_vip"])
+  if level_vip > 0:
+    obj: AkunBank = AkunVip(
+        nama=row["nama"],
+        rekening=row["rekening"],
+        password=row["password"],
+        pin=row["pin"],
+        nominal=row["saldo"],
+        tingkat_vip=level_vip,
+        riwayat=riwayat,
+    )
+  else:
+    obj = AkunBank(
+        nama=row["nama"],
+        rekening=row["rekening"],
+        password=row["password"],
+        pin=row["pin"],
+        nominal=row["saldo"],
+        tingkat_vip=0,
+        riwayat=riwayat,
+    )
+  return int(row["id"]), str(row["vip"]), obj
+
+
+def simpan_perubahan_akun(
+    conn: psycopg.Connection, nasabah_id: int, obj: AkunBank
+) -> None:
+  saldo_terbaru = obj.get_saldo_internal()
+  with conn.cursor() as cur:
+    cur.execute(
+        "UPDATE nasabah SET saldo = %s WHERE id = %s",
+        (saldo_terbaru, nasabah_id),
+    )
+    for catatan in obj._riwayat_baru:
+      cur.execute(
+          "INSERT INTO riwayat_transaksi (nasabah_id, catatan) VALUES (%s, %s)",
+          (nasabah_id, catatan),
+      )
+  obj._riwayat_baru.clear()
+
+
+# ==========================================
+# 3. SCHEMA PYDANTIC & ENDPOINT REST API
+# ==========================================
+class BuatAkunRequest(BaseModel):
+  nama: str
+  pin: str
+  password: str
+  setoran_awal: float
+
+
+class LoginRequest(BaseModel):
+  rekening: str
+  password: str
+
+
+class PinRequest(BaseModel):
+  pin: str
+
+
+class NominalRequest(BaseModel):
+  pin: str
+  jumlah: float
+
+
+class TransferRequest(BaseModel):
+  rekening_asal: str
+  rekening_tujuan: str
+  pin: str
+  jumlah: float
+
+
+@app.get("/")
+def beranda():
+  return {
+      "status": "aktif",
+      "pesan": "Bank OOP REST API siap digunakan",
+      "web_app": "/app",
+      "docs": "/docs",
+  }
+
+
+@app.get("/app")
+def buka_web():
+  if not os.path.exists(FILE_WEB):
+    raise HTTPException(
+        status_code=404,
+        detail="File index.html belum ditemukan",
+    )
+  return FileResponse(FILE_WEB)
+
+
+@app.post("/akun")
+def buat_akun(req: BuatAkunRequest):
+  if not (8 <= len(req.password) <= 20):
+    raise HTTPException(
+        status_code=400, detail="Password harus terdiri dari 8–20 karakter"
+    )
+  if not (len(req.pin) == 6 and req.pin.isdigit()):
+    raise HTTPException(
+        status_code=400, detail="PIN harus terdiri dari tepat 6 digit angka"
+    )
+  if req.setoran_awal <= 50000 or req.setoran_awal > BATAS_MAKSIMAL:
+    raise HTTPException(
+        status_code=400,
+        detail="Nominal setoran awal harus di atas Rp.50.000 dan di bawah Rp.1.000 Triliun",
+    )
+
+  nama_vip, level_vip = tentukan_status_vip(req.setoran_awal)
+  tgl_awal = datetime.now().strftime("%d-%m-%Y %H:%M:%S")
+  catatan_awal = (
+      f"[{tgl_awal}] Setor Awal Rp.{req.setoran_awal:,} | Sisa Saldo:"
+      f" Rp.{req.setoran_awal:,}"
+  )
+
+  password_hash = hash_rahasia(req.password)
+  pin_hash = hash_rahasia(req.pin)
+
+  with get_koneksi() as conn:
+    with conn.cursor() as cur:
+      rekening_baru = _generate_rekening_12_digit(conn)
+      cur.execute(
+          """
+          INSERT INTO nasabah (rekening, nama, password, pin, saldo, vip, level_vip)
+          VALUES (%s, %s, %s, %s, %s, %s, %s)
+          RETURNING id
+          """,
+          (
+              rekening_baru,
+              req.nama,
+              password_hash,
+              pin_hash,
+              float(req.setoran_awal),
+              nama_vip,
+              level_vip,
+          ),
+      )
+      inserted_row = cur.fetchone()
+      if inserted_row is None:
+        raise HTTPException(status_code=500, detail="Gagal mengambil ID nasabah baru")
+      nasabah_id = dict(inserted_row)["id"]  # type: ignore[arg-type]
+      cur.execute(
+          "INSERT INTO riwayat_transaksi (nasabah_id, catatan) VALUES (%s, %s)",
+          (nasabah_id, catatan_awal),
+      )
+    conn.commit()
+
+  return {
+      "pesan": f"Akun atas nama {req.nama} berhasil dibuat",
+      "rekening": rekening_baru,
+      "vip": nama_vip,
+      "saldo": float(req.setoran_awal),
+  }
+
+
+@app.post("/login")
+def login_akun(req: LoginRequest):
+  with get_koneksi() as conn:
+    _, vip_label, obj = ambil_akun_objek(conn, req.rekening)
+
+  if not obj.verifikasi_password(req.password):
+    raise HTTPException(
+        status_code=401, detail="Akses Gagal! Password Salah!"
+    )
+
+  return {
+      "pesan": "Login berhasil",
+      "nama": obj.nama,
+      "saldo": obj.get_saldo_internal(),
+      "rekening": obj.rekening,
+      "vip": vip_label,
+  }
+
+
+@app.post("/akun/{rekening}/info")
+def info_akun(rekening: str, req: PinRequest):
+  with get_koneksi() as conn:
+    _, vip_label, obj = ambil_akun_objek(conn, rekening)
+  try:
+    saldo = obj.get_nominal(req.pin)
+  except PermissionError as e:
+    raise HTTPException(status_code=401, detail=str(e))
+
+  return {
+      "nama": obj.nama,
+      "rekening": obj.rekening,
+      "vip": vip_label,
+      "saldo": saldo,
+  }
+
+
+@app.post("/akun/{rekening}/deposit")
+def deposit_akun(rekening: str, req: NominalRequest):
+  with get_koneksi() as conn:
+    nasabah_id, _, obj = ambil_akun_objek(conn, rekening)
+    try:
+      if isinstance(obj, AkunVip):
+        pesan = obj.vip_deposit(req.pin, req.jumlah)
+      else:
+        pesan = obj.deposit_nominal(req.pin, req.jumlah)
+      simpan_perubahan_akun(conn, nasabah_id, obj)
+      conn.commit()
+    except PermissionError as e:
+      conn.rollback()
+      raise HTTPException(status_code=401, detail=str(e))
+    except ValueError as e:
+      conn.rollback()
+      raise HTTPException(status_code=400, detail=str(e))
+
+  return {
+      "pesan": pesan,
+      "rekening": obj.rekening,
+      "saldo": obj.get_saldo_internal(),
+  }
+
+
+@app.post("/akun/{rekening}/tarik")
+def tarik_akun(rekening: str, req: NominalRequest):
+  with get_koneksi() as conn:
+    nasabah_id, _, obj = ambil_akun_objek(conn, rekening)
+    try:
+      pesan = obj.tarik_nominal(req.pin, req.jumlah)
+      simpan_perubahan_akun(conn, nasabah_id, obj)
+      conn.commit()
+    except PermissionError as e:
+      conn.rollback()
+      raise HTTPException(status_code=401, detail=str(e))
+    except ValueError as e:
+      conn.rollback()
+      raise HTTPException(status_code=400, detail=str(e))
+
+  return {
+      "pesan": pesan,
+      "rekening": obj.rekening,
+      "saldo": obj.get_saldo_internal(),
+  }
+
+
+@app.post("/transfer")
+def transfer_dana(req: TransferRequest):
+  with get_koneksi() as conn:
+    id_asal, _, obj_asal = ambil_akun_objek(conn, req.rekening_asal)
+    id_tujuan, _, obj_tujuan = ambil_akun_objek(conn, req.rekening_tujuan)
+
+    try:
+      pesan = obj_asal.transfer_nominal(req.pin, req.jumlah, obj_tujuan)
+      simpan_perubahan_akun(conn, id_asal, obj_asal)
+      simpan_perubahan_akun(conn, id_tujuan, obj_tujuan)
+      conn.commit()
+    except PermissionError as e:
+      conn.rollback()
+      raise HTTPException(status_code=401, detail=str(e))
+    except ValueError as e:
+      conn.rollback()
+      raise HTTPException(status_code=400, detail=str(e))
+
+  return {
+      "pesan": pesan,
+      "rekening_asal": obj_asal.rekening,
+      "saldo_asal": obj_asal.get_saldo_internal(),
+      "rekening_tujuan": obj_tujuan.rekening,
+  }
+
+
+@app.post("/akun/{rekening}/riwayat")
+def riwayat_akun(rekening: str, req: PinRequest):
+  with get_koneksi() as conn:
+    _, _, obj = ambil_akun_objek(conn, rekening)
+  try:
+    obj.get_nominal(req.pin)
+  except PermissionError as e:
+    raise HTTPException(status_code=401, detail=str(e))
+
+  return {
+      "rekening": obj.rekening,
+      "riwayat": obj.riwayat,
+  }
