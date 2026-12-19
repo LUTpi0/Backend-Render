@@ -1,28 +1,45 @@
 from datetime import datetime
 import os
 import random
-import sqlite3
 import bcrypt
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+from typing import Any
+import psycopg
+from psycopg.rows import dict_row
 from pydantic import BaseModel
 
 FOLDER_UTAMA = os.path.dirname(os.path.abspath(__file__))
-FILE_DB = os.path.join(FOLDER_UTAMA, "database_bank_nasabah_hash.db")
 FILE_WEB = os.path.join(FOLDER_UTAMA, "index.html")
 BATAS_MAKSIMAL = 1_000_000_000_000_000
 
-app = FastAPI(title="Bank OOP REST API", version="2.0.0-sqlite")
 
+def get_database_url() -> str:
+  url = os.getenv("DATABASE_URL", "").strip()
+  if not url:
+    raise RuntimeError(
+        "Environment variable DATABASE_URL belum diatur. Isi dengan connection"
+        " string PostgreSQL dari Neon."
+    )
+  if url.startswith("postgres://"):
+    url = "postgresql://" + url[len("postgres://") :]
+  return url
+
+
+app = FastAPI(title="Bank OOP REST API", version="3.0.0-postgres")
+
+# Ganti "*" dengan domain Cloudflare Pages kamu saat sudah live jika ingin lebih ketat
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
     allow_methods=["*"],
     allow_headers=["*"],
 )
-app.mount("/static", StaticFiles(directory=FOLDER_UTAMA), name="static")
+
+if os.path.isdir(FOLDER_UTAMA):
+  app.mount("/static", StaticFiles(directory=FOLDER_UTAMA), name="static")
 
 
 def hash_rahasia(teks_polos: str) -> str:
@@ -42,52 +59,58 @@ def cek_rahasia(teks_polos: str, hash_tersimpan: str) -> bool:
     return False
 
 
-def get_koneksi() -> sqlite3.Connection:
-  conn = sqlite3.connect(FILE_DB)
-  conn.row_factory = sqlite3.Row
-  conn.execute("PRAGMA foreign_keys = ON")
-  return conn
+def get_koneksi() -> psycopg.Connection:
+  return psycopg.connect(
+      get_database_url(),
+      row_factory=dict_row,  # type: ignore[arg-type]
+  )
 
 
 def init_db() -> None:
+  if not os.getenv("DATABASE_URL"):
+    return
   with get_koneksi() as conn:
-    conn.execute("""
-        CREATE TABLE IF NOT EXISTS nasabah (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            rekening TEXT UNIQUE NOT NULL,
-            nama TEXT NOT NULL,
-            password TEXT NOT NULL,
-            saldo REAL NOT NULL,
-            vip TEXT NOT NULL,
-            level_vip INTEGER NOT NULL DEFAULT 0,
-            pin TEXT NOT NULL
-        )
-        """)
-    conn.execute("""
-        CREATE TABLE IF NOT EXISTS riwayat_transaksi (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            nasabah_id INTEGER NOT NULL,
-            catatan TEXT NOT NULL,
-            FOREIGN KEY (nasabah_id) REFERENCES nasabah (id) ON DELETE CASCADE
-        )
-        """)
+    with conn.cursor() as cur:
+      cur.execute("""
+          CREATE TABLE IF NOT EXISTS nasabah (
+              id SERIAL PRIMARY KEY,
+              rekening TEXT UNIQUE NOT NULL,
+              nama TEXT NOT NULL,
+              password TEXT NOT NULL,
+              saldo DOUBLE PRECISION NOT NULL,
+              vip TEXT NOT NULL,
+              level_vip INTEGER NOT NULL DEFAULT 0,
+              pin TEXT NOT NULL
+          )
+          """)
+      cur.execute("""
+          CREATE TABLE IF NOT EXISTS riwayat_transaksi (
+              id SERIAL PRIMARY KEY,
+              nasabah_id INTEGER NOT NULL REFERENCES nasabah(id) ON DELETE CASCADE,
+              catatan TEXT NOT NULL
+          )
+          """)
+    conn.commit()
 
 
-def _generate_rekening_12_digit(conn: sqlite3.Connection) -> str:
-  while True:
-    awal = str(random.randint(1, 9))
-    sisa = "".join(str(random.randint(0, 9)) for _ in range(11))
-    rekening = awal + sisa
+def _generate_rekening_12_digit(conn: psycopg.Connection) -> str:
+  with conn.cursor() as cur:
+    while True:
+      awal = str(random.randint(1, 9))
+      sisa = "".join(str(random.randint(0, 9)) for _ in range(11))
+      rekening = awal + sisa
 
-    ada = conn.execute(
-        "SELECT 1 FROM nasabah WHERE rekening = ?",
-        (rekening,),
-    ).fetchone()
-    if not ada:
-      return rekening
+      cur.execute(
+          "SELECT 1 FROM nasabah WHERE rekening = %s",
+          (rekening,),
+      )
+      if cur.fetchone() is None:
+        return rekening
 
 
-init_db()
+@app.on_event("startup")
+def on_startup():
+  init_db()
 
 
 def tentukan_status_vip(deposit_awal: float) -> tuple[str, int]:
@@ -239,22 +262,29 @@ class AkunVip(AkunBank):
 
 
 def ambil_akun_objek(
-    conn: sqlite3.Connection, rekening: str
+    conn: psycopg.Connection, rekening: str
 ) -> tuple[int, str, AkunBank]:
-  row = conn.execute(
-      "SELECT id, rekening, nama, password, pin, saldo, vip, level_vip FROM nasabah WHERE rekening = ?",
-      (rekening,),
-  ).fetchone()
-  if row is None:
-    raise HTTPException(
-        status_code=404, detail=f"Rekening '{rekening}' tidak ditemukan"
+  with conn.cursor() as cur:
+    cur.execute(
+        """
+        SELECT id, rekening, nama, password, pin, saldo, vip, level_vip
+        FROM nasabah
+        WHERE rekening = %s
+        """,
+        (rekening,),
     )
+    raw_row = cur.fetchone()
+    if raw_row is None:
+      raise HTTPException(
+          status_code=404, detail=f"Rekening '{rekening}' tidak ditemukan"
+      )
+    row: dict[str, Any] = dict(raw_row)  # type: ignore[arg-type]
 
-  riwayat_rows = conn.execute(
-      "SELECT catatan FROM riwayat_transaksi WHERE nasabah_id = ? ORDER BY id ASC",
-      (row["id"],),
-  ).fetchall()
-  riwayat = [r["catatan"] for r in riwayat_rows]
+    cur.execute(
+        "SELECT catatan FROM riwayat_transaksi WHERE nasabah_id = %s ORDER BY id ASC",
+        (row["id"],),
+    )
+    riwayat = [dict(r)["catatan"] for r in cur.fetchall()]  # type: ignore[arg-type]
 
   level_vip = int(row["level_vip"])
   if level_vip > 0:
@@ -281,18 +311,19 @@ def ambil_akun_objek(
 
 
 def simpan_perubahan_akun(
-    conn: sqlite3.Connection, nasabah_id: int, obj: AkunBank
+    conn: psycopg.Connection, nasabah_id: int, obj: AkunBank
 ) -> None:
   saldo_terbaru = obj.get_saldo_internal()
-  conn.execute(
-      "UPDATE nasabah SET saldo = ? WHERE id = ?",
-      (saldo_terbaru, nasabah_id),
-  )
-  for catatan in obj._riwayat_baru:
-    conn.execute(
-        "INSERT INTO riwayat_transaksi (nasabah_id, catatan) VALUES (?, ?)",
-        (nasabah_id, catatan),
+  with conn.cursor() as cur:
+    cur.execute(
+        "UPDATE nasabah SET saldo = %s WHERE id = %s",
+        (saldo_terbaru, nasabah_id),
     )
+    for catatan in obj._riwayat_baru:
+      cur.execute(
+          "INSERT INTO riwayat_transaksi (nasabah_id, catatan) VALUES (%s, %s)",
+          (nasabah_id, catatan),
+      )
   obj._riwayat_baru.clear()
 
 
@@ -342,7 +373,7 @@ def buka_web():
   if not os.path.exists(FILE_WEB):
     raise HTTPException(
         status_code=404,
-        detail="File index.html belum ditemukan di folder yang sama dengan api_bank.py",
+        detail="File index.html belum ditemukan",
     )
   return FileResponse(FILE_WEB)
 
@@ -374,26 +405,34 @@ def buat_akun(req: BuatAkunRequest):
   pin_hash = hash_rahasia(req.pin)
 
   with get_koneksi() as conn:
-    rekening_baru = _generate_rekening_12_digit(conn)
-    cur = conn.execute(
-        """
-      INSERT INTO nasabah (rekening, nama, password, pin, saldo, vip, level_vip)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
-      """,
-        (
-            rekening_baru,
-            req.nama,
-            password_hash,
-            pin_hash,
-            float(req.setoran_awal),
-            nama_vip,
-            level_vip,
-        ),
-    )
-    conn.execute(
-        "INSERT INTO riwayat_transaksi (nasabah_id, catatan) VALUES (?, ?)",
-        (cur.lastrowid, catatan_awal),
-    )
+    with conn.cursor() as cur:
+      rekening_baru = _generate_rekening_12_digit(conn)
+      cur.execute(
+          """
+          INSERT INTO nasabah (rekening, nama, password, pin, saldo, vip, level_vip)
+          VALUES (%s, %s, %s, %s, %s, %s, %s)
+          RETURNING id
+          """,
+          (
+              rekening_baru,
+              req.nama,
+              password_hash,
+              pin_hash,
+              float(req.setoran_awal),
+              nama_vip,
+              level_vip,
+          ),
+      )
+      inserted_row = cur.fetchone()
+      if inserted_row is None:
+        raise HTTPException(status_code=500, detail="Gagal mengambil ID nasabah baru")
+      nasabah_id = dict(inserted_row)["id"]  # type: ignore[arg-type]
+      cur.execute(
+          "INSERT INTO riwayat_transaksi (nasabah_id, catatan) VALUES (%s, %s)",
+          (nasabah_id, catatan_awal),
+      )
+    conn.commit()
+
   return {
       "pesan": f"Akun atas nama {req.nama} berhasil dibuat",
       "rekening": rekening_baru,
@@ -448,15 +487,18 @@ def deposit_akun(rekening: str, req: NominalRequest):
       else:
         pesan = obj.deposit_nominal(req.pin, req.jumlah)
       simpan_perubahan_akun(conn, nasabah_id, obj)
+      conn.commit()
     except PermissionError as e:
+      conn.rollback()
       raise HTTPException(status_code=401, detail=str(e))
     except ValueError as e:
+      conn.rollback()
       raise HTTPException(status_code=400, detail=str(e))
 
   return {
       "pesan": pesan,
       "rekening": obj.rekening,
-      "saldo": obj.get_nominal(req.pin),
+      "saldo": obj.get_saldo_internal(),
   }
 
 
@@ -467,15 +509,18 @@ def tarik_akun(rekening: str, req: NominalRequest):
     try:
       pesan = obj.tarik_nominal(req.pin, req.jumlah)
       simpan_perubahan_akun(conn, nasabah_id, obj)
+      conn.commit()
     except PermissionError as e:
+      conn.rollback()
       raise HTTPException(status_code=401, detail=str(e))
     except ValueError as e:
+      conn.rollback()
       raise HTTPException(status_code=400, detail=str(e))
 
   return {
       "pesan": pesan,
       "rekening": obj.rekening,
-      "saldo": obj.get_nominal(req.pin),
+      "saldo": obj.get_saldo_internal(),
   }
 
 
@@ -489,15 +534,18 @@ def transfer_dana(req: TransferRequest):
       pesan = obj_asal.transfer_nominal(req.pin, req.jumlah, obj_tujuan)
       simpan_perubahan_akun(conn, id_asal, obj_asal)
       simpan_perubahan_akun(conn, id_tujuan, obj_tujuan)
+      conn.commit()
     except PermissionError as e:
+      conn.rollback()
       raise HTTPException(status_code=401, detail=str(e))
     except ValueError as e:
+      conn.rollback()
       raise HTTPException(status_code=400, detail=str(e))
 
   return {
       "pesan": pesan,
       "rekening_asal": obj_asal.rekening,
-      "saldo_asal": obj_asal.get_nominal(req.pin),
+      "saldo_asal": obj_asal.get_saldo_internal(),
       "rekening_tujuan": obj_tujuan.rekening,
   }
 
@@ -515,5 +563,3 @@ def riwayat_akun(rekening: str, req: PinRequest):
       "rekening": obj.rekening,
       "riwayat": obj.riwayat,
   }
-
-### Catatan Singkat Setelah Update
