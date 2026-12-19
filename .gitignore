@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # Kredensial & environment variables
 .env
 .env.*
@@ -9,10 +10,17 @@ secrets.*
 # Python & FastAPI
 __pycache__/
 *.py[cod]
+=======
+# Cache & environment Python
+__pycache__/
+*.py[cod]
+*$py.class
+>>>>>>> 1cd1a7b64aea94cabc2bcb6bfe3e1696fbe359f6
 *.egg-info/
 .venv/
 venv/
 env/
+<<<<<<< HEAD
 .pytest_cache/
 .ruff_cache/
 .mypy_cache/
@@ -34,3 +42,28 @@ client_bank.py
 migrasi_json_ke_sqlite.py
 migrasi_SQLite3_ke_PostgreSQL.py
 database_bank_nasabah.json
+=======
+
+# File database lokal & data lama
+*.db
+*.sqlite
+*.sqlite3
+database_bank_nasabah.json
+migrasi_json_ke_sqlite.py
+migrasi_SQLite3_ke_PostgreSQL.py
+
+# Skrip / file versi lama (opsional, jika repo ini khusus untuk backend Render)
+api_bank.py
+client_bank.py
+index.html
+app.js
+style.css
+
+# Environment & editor
+.env
+.env.*
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+>>>>>>> 1cd1a7b64aea94cabc2bcb6bfe3e1696fbe359f6
