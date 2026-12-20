@@ -70,7 +70,7 @@
       </div>
       <div class="field">
         <label for="regSetoran">Setoran Awal (Rp)</label>
-        <input id="regSetoran" type="number" min="1" placeholder="Contoh: 6000000" />
+        <input id="regSetoran" type="text" inputmode="numeric" oninput="formatInputRibuan(this)" placeholder="Contoh: 6.000.000" />
       </div>
 
       <div class="btn-row">
@@ -173,7 +173,7 @@
         <h3>Deposit Dana</h3>
         <div class="field">
           <label for="nominalDeposit">Nominal Deposit (Rp)</label>
-          <input id="nominalDeposit" type="number" min="1" placeholder="Contoh: 500000" />
+          <input id="nominalDeposit" type="text" inputmode="numeric" oninput="formatInputRibuan(this)" placeholder="Contoh: 500.000" />
         </div>
         <button onclick="jalankanDeposit()">Proses Deposit</button>
       </div>
@@ -183,7 +183,7 @@
         <h3>Tarik Dana</h3>
         <div class="field">
           <label for="nominalTarik">Nominal Penarikan (Rp)</label>
-          <input id="nominalTarik" type="number" min="1" placeholder="Contoh: 200000" />
+          <input id="nominalTarik" type="text" inputmode="numeric" oninput="formatInputRibuan(this)" placeholder="Contoh: 200000" />
         </div>
         <button onclick="jalankanTarik()">Proses Tarik</button>
       </div>
@@ -197,7 +197,7 @@
         </div>
         <div class="field">
           <label for="nominalTransfer">Nominal Transfer (Rp)</label>
-          <input id="nominalTransfer" type="number" min="1" placeholder="Contoh: 150000" />
+          <input id="nominalTransfer" type="text" inputmode="numeric" oninput="formatInputRibuan(this)" placeholder="Contoh: 150000" />
         </div>
         <button onclick="jalankanTransfer()">Kirim Transfer</button>
       </div>

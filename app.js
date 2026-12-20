@@ -29,6 +29,20 @@ function formatRp(angka) {
   return "Rp " + Number(angka || 0).toLocaleString("id-ID");
 }
 
+function formatInputRibuan(el) {
+  const digitsOnly = el.value.replace(/\D/g, "");
+  if (!digitsOnly) {
+    el.value = "";
+    return;
+  }
+  el.value = Number(digitsOnly).toLocaleString("id-ID");
+}
+
+function ambilNominalDariInput(idInput) {
+  const raw = document.getElementById(idInput).value.replace(/\D/g, "");
+  return raw ? Number(raw) : 0;
+}
+
 function tampilStatus(pesan, isError = false) {
   const box = document.getElementById("statusBox");
   box.textContent = pesan;
@@ -88,7 +102,7 @@ async function submitBuatAkun() {
     const nama = document.getElementById("regNama").value.trim();
     const password = document.getElementById("reg-password").value;
     const pin = document.getElementById("reg-pin").value.trim();
-    const setoran_awal = Number(document.getElementById("regSetoran").value);
+    const setoran_awal = ambilNominalDariInput("regSetoran");
     const kode_rahasia = document.getElementById("regKodeRahasia").value.trim();
 
     const data = await apiCall("/akun", {
@@ -183,7 +197,7 @@ async function refreshInfoAkun(tampilkanNotif = false) {
 async function jalankanDeposit() {
   try {
     const pin = getPinTransaksi();
-    const jumlah = Number(document.getElementById("nominalDeposit").value);
+    const jumlah = ambilNominalDariInput("nominalDeposit");
     const data = await apiCall(
       `/akun/${encodeURIComponent(sesiAkun.rekening)}/deposit`,
       { pin, jumlah }
@@ -200,7 +214,7 @@ async function jalankanDeposit() {
 async function jalankanTarik() {
   try {
     const pin = getPinTransaksi();
-    const jumlah = Number(document.getElementById("nominalTarik").value);
+    const jumlah = ambilNominalDariInput("nominalTarik");
     const data = await apiCall(
       `/akun/${encodeURIComponent(sesiAkun.rekening)}/tarik`,
       { pin, jumlah }
@@ -218,7 +232,7 @@ async function jalankanTransfer() {
   try {
     const pin = getPinTransaksi();
     const rekening_tujuan = document.getElementById("trfTujuan").value.trim();
-    const jumlah = Number(document.getElementById("nominalTransfer").value);
+    const jumlah = ambilNominalDariInput("nominalTransfer");
     const data = await apiCall("/transfer", {
       rekening_asal: sesiAkun.rekening,
       rekening_tujuan,
