@@ -417,10 +417,10 @@ def buat_akun(req: BuatAkunRequest):
     raise HTTPException(
         status_code=400, detail="PIN harus terdiri dari tepat 6 digit angka"
     )
-  if req.setoran_awal <= 50000 or req.setoran_awal > BATAS_MAKSIMAL:
+  if req.setoran_awal < 50000 or req.setoran_awal > BATAS_MAKSIMAL:
     raise HTTPException(
         status_code=400,
-        detail="Nominal setoran awal harus di atas Rp.50.000 dan di bawah Rp.1.000 Triliun",
+        detail="Nominal setoran awal harus minimal Rp.50.000 dan maksimal Rp.1.000 Triliun",
     )
 
   nama_vip, level_vip = tentukan_status_vip(req.setoran_awal)
