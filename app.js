@@ -8,6 +8,12 @@ const defaultUrl =
 document.getElementById("baseUrl").value =
   localStorage.getItem("bank_api_url") || defaultUrl;
 
+  const esc = (s) =>
+  String(s).replace(/[&<>"']/g, (c) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+  }[c]));
+
+
 let sesiAkun = {
   rekening: "",
   password: "",
@@ -57,7 +63,11 @@ async function apiCall(path, payload) {
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(data.detail || `HTTP ${res.status}`);
+    let pesan = data.detail;
+    if (Array.isArray(pesan)) {
+      pesan = pesan.map((d) => d.msg).join("; ");
+    }
+    throw new Error(pesan || `HTTP ${res.status}`);
   }
   return data;
 }
@@ -90,9 +100,9 @@ function renderProfilDashboard() {
   document.getElementById("dashRek").textContent = sesiAkun.rekening;
   document.getElementById("dashSaldo").textContent = formatRp(sesiAkun.saldo);
   document.getElementById("isiInfoLengkap").innerHTML = `
-    <div><strong>Nama Nasabah:</strong> ${sesiAkun.nama}</div>
-    <div><strong>Nomor Rekening:</strong> ${sesiAkun.rekening}</div>
-    <div><strong>Tier / Status:</strong> ${sesiAkun.vip}</div>
+    <div><strong>Nama Nasabah:</strong> ${esc(sesiAkun.nama)}</div>
+    <div><strong>Nomor Rekening:</strong> ${esc(sesiAkun.rekening)}</div>
+    <div><strong>Tier / Status:</strong> ${esc(sesiAkun.vip)}</div>
     <div><strong>Saldo Tersedia:</strong> ${formatRp(sesiAkun.saldo)}</div>
   `;
 }

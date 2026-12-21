@@ -54,7 +54,7 @@
 
       <div class="field">
         <label for="regNama">Nama Lengkap</label>
-        <input id="regNama" type="text" placeholder="Contoh: Andi Pratama" />
+        <input id="regNama" type="text" maxlength="50" placeholder="Contoh: Andi Pratama" />
       </div>
       <div class="field">
         <label for="reg-password">Password (8–20 karakter)</label>
@@ -65,8 +65,8 @@
         <input id="reg-pin" type="password" inputmode="numeric" pattern="\d{6}" maxlength="6" placeholder="Contoh: 123456" />
       </div>
       <div class="field">
-        <label for="regKodeRahasia">Kode Rahasia Pemulihan (1 kata/kode tanpa spasi)</label>
-        <input id="regKodeRahasia" type="text" placeholder="Contoh: kucing123" />
+        <label for="regKodeRahasia">Kode Rahasia Pemulihan (1 kata/kode tanpa spasi, minimal 6 karakter)</label>
+        <input id="regKodeRahasia" type="text" minlength="6" placeholder="Contoh: kucing123" />
       </div>
       <div class="field">
         <label for="regSetoran">Setoran Awal (Rp)</label>
